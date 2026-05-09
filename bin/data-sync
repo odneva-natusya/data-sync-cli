@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd -- "$script_dir/.." && pwd)
+
+# shellcheck source=../lib/sync_common.sh
+source "$repo_root/lib/sync_common.sh"
+
+usage() {
+  cat <<'USAGE'
+Usage: data-sync --dataset NAME (--dry-run | --apply | --verify) [options]
+
+Options:
+  --config PATH   Dataset config file. Default: config/datasets.conf.
+  --dataset NAME  Dataset key to sync.
+  --dry-run       Print the rsync command without changing files.
+  --apply         Run rsync and refresh the manifest.
+  --verify        Check the existing manifest only.
+  --help          Show this help.
+USAGE
+}
+
+config_file="$repo_root/config/datasets.conf"
+dataset=""
+mode=""
+
+while (($#)); do
+  case $1 in
+    --config)
+      config_file=${2:?--config needs a path}
+      shift 2
+      ;;
+    --dataset)
+      dataset=${2:?--dataset needs a name}
+      shift 2
+      ;;
+    --dry-run)
+      mode="dry-run"
+      shift
+      ;;
+    --apply)
+      mode="apply"
+      shift
+      ;;
+    --verify)
+      mode="verify"
+      shift
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      die 1 "unknown argument: $1"
+      ;;
+  esac
+done
+
+[[ -n $dataset ]] || die 1 "missing --dataset"
+[[ -n $mode ]] || die 1 "choose --dry-run, --apply, or --verify"
+[[ -f $config_file ]] || die 1 "config not found: $config_file"
+
+# shellcheck source=/dev/null
+source "$config_file"
+
+source_dir=${DATASET_SOURCE[$dataset]:-}
+dest_dir=${DATASET_DEST[$dataset]:-}
+[[ -n $source_dir && -n $dest_dir ]] || die 1 "unknown dataset: $dataset"
+
+rsync_bin=${DATA_SYNC_RSYNC:-rsync}
+rsync_args=("${DATASET_RSYNC_ARGS[@]}")
+manifest=$(manifest_path "$dataset")
+
+if [[ $mode == "verify" ]]; then
+  [[ -d $dest_dir ]] || die 2 "destination missing: $dest_dir"
+  verify_manifest "$dataset" "$dest_dir" || die 2 "verification failed for $dataset"
+  log "verified $dataset"
+  exit 0
+fi
+
+if [[ $mode == "dry-run" ]]; then
+  log "dataset: $dataset"
+  log "source:  $source_dir"
+  log "dest:    $dest_dir"
+  log "manifest $manifest"
+  printf '%s' "$rsync_bin"
+  printf ' %q' "${rsync_args[@]}" "$source_dir" "$dest_dir"
+  printf '\n'
+  exit 0
+fi
+
+require_cmd "$rsync_bin"
+[[ -d $source_dir ]] || die 4 "source missing: $source_dir"
+mkdir -p "$dest_dir"
+log "syncing $dataset"
+"$rsync_bin" "${rsync_args[@]}" "$source_dir" "$dest_dir" || die 4 "rsync failed for $dataset"
+write_manifest "$dataset" "$dest_dir"
+verify_manifest "$dataset" "$dest_dir" || die 2 "post-sync verification failed"
+log "synced and verified $dataset"
