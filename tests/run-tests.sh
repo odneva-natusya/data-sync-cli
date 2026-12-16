@@ -47,6 +47,15 @@ test_manifest_detects_change() {
   pass "manifest detects change"
 }
 
+test_missing_manifest() {
+  mkdir -p "$tmp/missing"
+  printf 'x\n' > "$tmp/missing/x.csv"
+  if verify_manifest "missing" "$tmp/missing"; then
+    fail "missing manifest"
+  fi
+  pass "missing manifest"
+}
+
 test_dry_run_cli() {
   mkdir -p "$tmp/source" "$tmp/dest"
   cat > "$tmp/datasets.conf" <<EOF
@@ -63,6 +72,7 @@ EOF
 test_checksum_file
 test_manifest_roundtrip
 test_manifest_detects_change
+test_missing_manifest
 test_dry_run_cli
 
 printf 'all tests passed\n'
